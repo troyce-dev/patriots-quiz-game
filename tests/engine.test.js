@@ -71,3 +71,8 @@ test('example 2: 5-4-3 from second base', () => {
 test('bad ids are rejected', () => {
   for (const x of ['', 'constructor|000|0|-|P', 'gb-2B|000|3|-|P', 'bu-P|000|0|-|P', 'gb-2B|000|0|in|2B', null]) assert.equal(E.scenario(x), null);
 });
+test('every line the coach can say is recorded', () => {
+  const fs = require('node:fs'), lines = require('../tools/lines.js')(), have = new Set(fs.readdirSync(__dirname + '/../audio'));
+  assert.deepEqual(lines.filter(l => !have.has(E.clip(l))), []);
+  assert.equal(new Set(lines.map(E.clip)).size, lines.length);
+});

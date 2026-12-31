@@ -23,6 +23,10 @@ const dist = (a, b) => len(sub(a, b));
 const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 function hash(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); return (h ^ (h >>> 15)) >>> 0; }
 
+/* the coach's lines are recorded one sentence per file, named by a hash of the words */
+const sentences = t => (String(t).match(/[^.!?]+[.!?]*"?/g) || []).map(x => x.trim()).filter(Boolean);
+const clip = line => hash(line).toString(36) + '.mp3';
+
 /* ---------- play catalogue ---------- */
 const GROUPS = {
   ground: 'Ground balls', bunt: 'Bunts', single: 'Outfield singles', extra: 'Extra-base hits',
@@ -689,6 +693,6 @@ function find(f) {
   return all().filter(x => has('pos', x.pos) && has('bases', x.bases) && has('outs', x.outs) && has('group', x.group) && has('kind', x.kind));
 }
 
-const api = { POS, POS_NAME, POS_FIELD, BASE, BASE_NAME, START, GROUPS, PLAYS, KIND, KIND_NAME, ZLABEL, OUTS, basesText, zonePos, build, scenario, parseId, makeId, grade, all, find, hash, dist, lerp, add, unit, sub };
+const api = { POS, POS_NAME, POS_FIELD, BASE, BASE_NAME, START, GROUPS, PLAYS, KIND, KIND_NAME, ZLABEL, OUTS, basesText, zonePos, build, scenario, parseId, makeId, grade, all, find, sentences, clip, hash, dist, lerp, add, unit, sub };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);

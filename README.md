@@ -17,6 +17,10 @@ Teams teach some of these differently. All coverages and reasons are in `js/engi
 
 To read every play as text: `node tests/dump.js bunt` (or `ground`, `single`, `extra`, `fly`, `pop`, `liner`, `running`).
 
+## The coach's voice
+
+The coach is recorded: one small MP3 per sentence in `audio/`, 1,014 in all, made with the Kokoro-82M voice model (Apache 2.0). If you change any wording in `js/engine.js`, the new sentence has no recording and the device's own voice reads it. To record new lines, see the notes at the top of `tools/record-voice.js`.
+
 ## Tests
 
 ```

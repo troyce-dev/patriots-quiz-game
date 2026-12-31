@@ -17,7 +17,7 @@ function load() {
   n.recent = Array.isArray(d.recent) ? d.recent.filter(E.parseId).slice(-40) : [];
   n.custom = Array.isArray(d.custom) ? d.custom.map(cleanPack).filter(Boolean) : [];
   n.filter = cleanFilter(d.filter); n.weak = !!d.weak;
-  n.set = { voice: d.set?.voice !== false, sound: d.set?.sound !== false, slow: !!d.set?.slow, pick: typeof d.set?.pick === 'string' ? d.set.pick : '' };
+  n.set = { voice: d.set?.voice !== false, sound: d.set?.sound !== false, slow: !!d.set?.slow };
   n.cur = E.parseId(d.cur) ? d.cur : null;
   const r = d.run, okRun = isObj(r) && Array.isArray(r.ids) && r.ids.every(E.parseId) && Array.isArray(r.got) && r.got.length < r.ids.length && r.got.every(x => Array.isArray(x) && Number.isFinite(x[0]) && ['best', 'ok', 'wrong'].includes(x[1]));
   n.run = okRun ? { id: String(r.id), n: String(r.n || 'Assignment').slice(0, 60), g: num(r.g, 10, 100, 70), ids: r.ids, got: r.got } : null;
@@ -104,9 +104,9 @@ const rate = (k, x) => { const a = D[k][x]; return a ? (a[0] + 1) / (a[1] + 2) :
 function pickNext() {
   if (D.run && D.run.got.length < D.run.ids.length) return D.run.ids[D.run.got.length];
   const pool = E.find(D.filter); if (!pool.length) return null;
-  const ids = new Set(pool.map(x => x.id)), old = D.missed.filter(id => ids.has(id) && !D.recent.slice(-4).includes(id));
+  const ids = new Set(pool.map(x => x.id)), old = D.missed.filter(id => ids.has(id) && id !== D.cur && !D.recent.slice(-4).includes(id));
   if (old.length && Math.random() < (D.weak ? 0.5 : 0.25)) return old[Math.floor(Math.random() * old.length)];
-  const fresh = pool.filter(x => !D.recent.includes(x.id)), from = fresh.length ? fresh : pool.filter(x => x.id !== D.cur).length ? pool.filter(x => x.id !== D.cur) : pool;
+  const fresh = pool.filter(x => x.id !== D.cur && !D.recent.includes(x.id)), from = fresh.length ? fresh : pool.filter(x => x.id !== D.cur).length ? pool.filter(x => x.id !== D.cur) : pool;
   if (D.weak) { const w = from.map(x => (1.05 - rate('kind', x.kind)) ** 2 * (1.05 - rate('pos', x.pos)) ** 2 * (1.05 - rate('group', x.group)) ** 2); let r = Math.random() * w.reduce((a, b) => a + b, 0); for (let i = 0; i < from.length; i++) if ((r -= w[i]) <= 0) return from[i].id; }
   /* even chance for each kind of play, so big groups do not crowd out small ones */
   const by = {}; from.forEach(x => (by[x.id.split('|')[0]] ??= []).push(x)); const g = Object.values(by), h = g[Math.floor(Math.random() * g.length)];
@@ -119,20 +119,21 @@ function next(id, quiet) {
   id = id || pickNext();
   if (!id) { toast('No plays match those choices. Turn some off.'); return; }
   S = E.scenario(id); D.cur = id; save(); move = thr = result = null; phase = S.job.has ? 'throw' : 'move'; animating = false; Sound.stop();
-  Field.show(S, { moved, threw }); spoken = false; if (!quiet) speakSetup(); draw();
+  Field.show(S, { moved, threw }); spoken = false; Sound.preload(S.setup.join(' ')); if (!quiet) speakSetup(); draw();
 }
 /* on a phone the buttons sit below the field, so bring the field back into view */
 function seeField() { const w = document.querySelector('.fieldwrap'); if (w.getBoundingClientRect().top < 0) w.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
-function speakSetup() { spoken = true; Sound.say(S.setup.join(' ')); }
+function speakSetup() { spoken = true; $('start').hidden = true; Sound.say(S.setup.join(' ')); }
 /* fielding, covering a base or being a cutoff man may lead to a throw */
 const mayThrow = z => S.job.thr && (S.job.ok[z] || ['field', 'cover', 'cutoff'].includes(E.KIND[z]));
 function moved(z) {
   move = z; thr = null;
   if (mayThrow(z)) { phase = 'throw'; Field.setMode('throw'); if (S.job.thr.prompt && z !== 'BALL') Sound.say(S.job.thr.prompt); }
-  else phase = 'ready';
+  else { phase = 'ready'; warm(); }
   draw();
 }
-function threw(z) { thr = z; phase = 'ready'; draw(); }
+function threw(z) { thr = z; phase = 'ready'; warm(); draw(); }
+const verdictText = r => [VERDICT[r.grade], ...r.steps.map(s => s.text), r.lesson].join(' '), warm = () => Sound.preload(verdictText(E.grade(S, move, thr)));
 function undo() { move = thr = null; phase = S.job.has ? 'throw' : 'move'; Field.show(S, { moved, threw }); draw(); }
 async function submit() {
   if (phase !== 'ready') return;
@@ -148,7 +149,7 @@ async function submit() {
   await watch();
 }
 const VERDICT = { best: 'Right play!', ok: 'Close.', wrong: 'Not this time.' };
-function explain() { Sound.say([VERDICT[result.grade], ...result.steps.map(s => s.text), result.lesson].join(' ')); }
+function explain() { Sound.say(verdictText(result)); }
 async function watch() { animating = true; draw(); const s = S; const ok = await Field.play(result); if (ok && S === s && phase === 'done') { animating = false; draw(); } }
 
 function finishRun() {
@@ -276,12 +277,7 @@ let armed = 0; $('reset').onclick = e => {
 const repeat = () => phase === 'end' ? sayEnd() : phase === 'done' ? explain() : speakSetup();
 function applySet() { Sound.set(D.set); Field.slow = D.set.slow; for (const k of ['voice', 'sound', 'slow']) $('t-' + k).setAttribute('aria-pressed', D.set[k]); }
 for (const k of ['voice', 'sound', 'slow']) $('t-' + k).onclick = () => { D.set[k] = !D.set[k]; save(); applySet(); if (k === 'voice' && D.set.voice) repeat(); };
-Sound.onStatus(x => { $('mute').hidden = x === 'ok'; });
-Sound.onVoices(v => {
-  $('voice').innerHTML = v.map(x => `<option value="${esc(x.voiceURI)}">${esc(x.name.replace(/^Microsoft |^Google | Online \(Natural\)/g, ''))}</option>`).join(''); if (v.some(x => x.voiceURI === D.set.pick)) $('voice').value = D.set.pick;
-  $('voice').parentNode.hidden = !v.length; $('novoice').hidden = !!v.length;
-});
-$('voice').onchange = e => { D.set.pick = e.target.value; save(); applySet(); if (S) repeat(); };
+Sound.onStatus(x => { $('talk').classList.toggle('on', x === 'talking'); if (x !== 'quiet') $('mute').hidden = x !== 'blocked'; });
 
 /* ---------- pages ---------- */
 function route() {
@@ -295,12 +291,14 @@ addEventListener('hashchange', route);
 /* browsers only allow sound after the first tap */
 function firstTouch(e) {
   if (e.type === 'keydown' && ['Escape', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
-  Sound.unlock(); if (!spoken && phase !== 'done' && phase !== 'end' && S && !$('v-practice').hidden && !e.target.closest?.('nav,button,select,label,.filters')) speakSetup();
+  Sound.unlock(); if (!spoken && phase !== 'done' && phase !== 'end' && S && !$('v-practice').hidden && !e.target.closest?.('nav,button,.filters')) speakSetup();
 }
 addEventListener('pointerup', firstTouch, true); addEventListener('keydown', firstTouch, true);
 
 applySet(); drawFilters();
 if (D.run?.end) D.run = null;
-next(D.run ? null : D.cur || 'gb-2B|001|0|back|2B', true);
+next(null, true); // a new shuffled play every time, or the next one in an unfinished assignment
+if (!S) { D.filter = cleanFilter({}); drawFilters(); next(null, true); }
+$('start').hidden = !D.set.voice; $('start').onclick = () => { Sound.unlock(); speakSetup(); $('field').querySelector('.zone')?.focus({ preventScroll: true }); };
 route();
 }

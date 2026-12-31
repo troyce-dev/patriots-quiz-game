@@ -1,34 +1,37 @@
 // Browser checks. Serve the folder first (python3 -m http.server 8123), then: node tests/browser.js
 const { chromium } = require('playwright'), assert = require('node:assert');
 const URL = process.env.URL || 'http://localhost:8123/', KEY = 'baseball-situations.v1';
-const mock = () => { window.said = []; window.speechSynthesis.speak = u => window.said.push(u.text); };
+const E = require('../js/engine.js'), WORDS = Object.fromEntries(require('../tools/lines.js')().map(l => [E.clip(l), l]));
+/* note each line instead of playing it, and move on right away */
+const mock = () => { window.said = []; HTMLMediaElement.prototype.play = function () { window.said.push(this.src.split('/').pop()); setTimeout(() => { this.onplaying?.(); this.onended?.(); }, 1); return Promise.resolve(); }; };
+const heard = async p => (await p.evaluate(() => said)).map(f => WORDS[f] || 'MISSING ' + f).join(' ');
 let b; const errs = [];
 async function open(state, opt = {}) {
   const c = await b.newContext({ viewport: { width: 1280, height: 800 }, ...opt }), p = await c.newPage();
-  p.on('pageerror', e => errs.push(e.message)); await p.addInitScript(mock);
+  p.on('pageerror', e => errs.push(e.message)); if (!opt.real) await p.addInitScript(mock);
+  if (state?.cur || !state) state = { ...state, run: { id: 't', n: 't', g: 70, ids: Array(9).fill(state?.cur || 'gb-2B|001|0|back|2B'), got: [] } };
   await p.addInitScript(([k, v]) => { if (v && !localStorage.getItem(k)) localStorage.setItem(k, v); }, [KEY, state && JSON.stringify(state)]);
-  await p.goto(URL); await p.waitForSelector('.me'); return p;
+  await p.goto(URL); await p.waitForSelector('.me'); if (!opt.cold && await p.locator('#start').isVisible()) await p.click('#start'); return p;
 }
 const zone = (p, l) => p.locator(`.zone[aria-label="${l}"] circle.r`);
 const mid = async l => { const r = await l.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
 const tap = async (p, l) => p.mouse.click(...await mid(zone(p, l)));
 const phone = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true };
 const T = {
-  async 'voice falls back when the first one never starts'() {
-    const p = await open(null, {}); await p.addInitScript(() => {
-      const V = [{ name: 'Google UK English Male', lang: 'en-GB', voiceURI: 'net', localService: false }, { name: 'Zed', lang: 'en-US', voiceURI: 'dev', localService: true }];
-      const s = window.speechSynthesis; s.getVoices = () => V; window.good = window.name === 'none' ? '' : 'dev'; window.tried = [];
-      Object.defineProperty(SpeechSynthesisUtterance.prototype, 'voice', { set(v) { this.v = v; }, get() { return this.v; } });
-      s.speak = u => { window.tried.push(u.v?.voiceURI); if (u.v?.voiceURI === window.good) setTimeout(() => u.onstart?.(), 5); };
-    });
-    await p.reload(); await p.click('text=Hear it again'); await p.waitForTimeout(3500); assert.equal(await p.evaluate(() => tried.at(-1)), 'dev'); assert.ok(await p.locator('#mute').isHidden());
-    await p.evaluate(() => { tried.length = 0; }); await p.click('text=Hear it again'); await p.waitForTimeout(200); assert.equal(await p.evaluate(() => tried[0]), 'dev');
-    await p.evaluate(() => { good = 'x'; }); await p.click('text=Hear it again'); await p.waitForSelector('#mute:not([hidden])', { timeout: 12000 });
+  async 'opens on a different play each time'() {
+    const p = await open({ pts: 1 }, { cold: true }), ids = []; for (let i = 0; i < 8; i++) { await p.reload(); ids.push(await p.evaluate(k => JSON.parse(localStorage.getItem(k)).cur, KEY)); }
+    assert.ok(new Set(ids).size >= 7, ids.join()); ids.forEach((x, i) => assert.notEqual(x, ids[i - 1]));
+  },
+  async 'recordings really play, in order, with no errors'() {
+    const p = await open(null, { real: true, cold: true }), got = []; p.on('response', r => /audio/.test(r.url()) && got.push(r.status()));
+    await p.evaluate(() => { window.ends = 0; const o = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { window.el = this; return o.call(this); }; });
+    await p.click('#start'); await p.waitForSelector('#talk.on'); await p.waitForTimeout(700); const [a, s1] = await p.evaluate(() => [el.currentTime, el.src]); assert.ok(a > 0.2, 'time ' + a);
+    await p.waitForFunction(s => el.src !== s, s1); assert.ok(await p.locator('#mute').isHidden()); assert.ok(got.every(x => x < 400));
   },
   async 'example 1 by dragging'() {
     const p = await open(); for (const l of ['Get the ball', 'Throw to first']) { const a = await mid(p.locator('.me')), z = await mid(zone(p, l)); await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move(...z, { steps: 5 }); await p.mouse.up(); }
     await p.click('text=Make the play'); assert.match(await p.textContent('#result'), /Right play/); await p.waitForSelector('text=Watch it again'); assert.equal(await p.locator('.stamp').count(), 1);
-    const s = await p.evaluate(() => said.join(' ')); assert.match(s, /Nobody out, runner on third/); assert.match(s, /Right play/);
+    const s = await heard(p); assert.ok(!/MISSING/.test(s)); assert.match(s, /Nobody out, runner on third/); assert.match(s, /Right play/);
   },
   async 'zones work under teammates, on phone too'() {
     for (const o of [{}, phone]) for (const [id, l] of [['gb-C|010|0|-|P', 'Cover home'], ['rd-3H|001|0|-|P', 'Cover home'], ['li-P|100|0|-|1B', 'Cover 1st'], ['gb-1B|100|0|-|1B', 'Back up the ball']]) {
@@ -40,7 +43,7 @@ const T = {
     const seen = new Set(); for (const l of ['Cutoff to home', 'Cover 3rd', 'Cover 2nd']) { const p = await open({ cur: 'si-LF|010|0|-|3B' }); if (await zone(p, l).count()) { await tap(p, l); seen.add((await p.textContent('#steps')).replace(/You go: (Cutoff to home|Cover ...)/, '')); } } assert.equal(seen.size, 1);
   },
   async 'keyboard only, focus kept, first call read'() {
-    const p = await open(); await p.locator('.zone[aria-label="Get the ball"]').focus(); await p.keyboard.press('Enter'); assert.match(await p.evaluate(() => document.activeElement.getAttribute('aria-label')), /Throw/); assert.ok(await p.evaluate(() => said.length)); await p.keyboard.press('Enter'); assert.ok(await p.locator('text=Make the play').isEnabled());
+    const p = await open(null, { cold: true }); await p.locator('.zone[aria-label="Get the ball"]').focus(); await p.keyboard.press('Enter'); assert.match(await p.evaluate(() => document.activeElement.getAttribute('aria-label')), /Throw/); assert.ok(await p.evaluate(() => said.length)); await p.keyboard.press('Enter'); assert.ok(await p.locator('text=Make the play').isEnabled());
   },
   async 'reduced motion still shows both outs and throws'() {
     const p = await open({ cur: 'gb-3B|110|1|-|2B' }, { reducedMotion: 'reduce' }); await tap(p, 'Cover 2nd'); await tap(p, 'Throw to first'); await p.click('text=Make the play'); await p.waitForTimeout(100); assert.equal(await p.locator('.stamp').count(), 2); assert.equal(await p.locator('#field path[stroke-dasharray="5 4"]').count(), 2);
