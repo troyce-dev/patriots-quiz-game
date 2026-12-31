@@ -276,6 +276,7 @@ let armed = 0; $('reset').onclick = e => {
 const repeat = () => phase === 'end' ? sayEnd() : phase === 'done' ? explain() : speakSetup();
 function applySet() { Sound.set(D.set); Field.slow = D.set.slow; for (const k of ['voice', 'sound', 'slow']) $('t-' + k).setAttribute('aria-pressed', D.set[k]); }
 for (const k of ['voice', 'sound', 'slow']) $('t-' + k).onclick = () => { D.set[k] = !D.set[k]; save(); applySet(); if (k === 'voice' && D.set.voice) repeat(); };
+Sound.onStatus(x => { $('mute').hidden = x === 'ok'; });
 Sound.onVoices(v => {
   $('voice').innerHTML = v.map(x => `<option value="${esc(x.voiceURI)}">${esc(x.name.replace(/^Microsoft |^Google | Online \(Natural\)/g, ''))}</option>`).join(''); if (v.some(x => x.voiceURI === D.set.pick)) $('voice').value = D.set.pick;
   $('voice').parentNode.hidden = !v.length; $('novoice').hidden = !!v.length;

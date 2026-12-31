@@ -14,6 +14,17 @@ const mid = async l => { const r = await l.boundingBox(); return [r.x + r.width 
 const tap = async (p, l) => p.mouse.click(...await mid(zone(p, l)));
 const phone = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true };
 const T = {
+  async 'voice falls back when the first one never starts'() {
+    const p = await open(null, {}); await p.addInitScript(() => {
+      const V = [{ name: 'Google UK English Male', lang: 'en-GB', voiceURI: 'net', localService: false }, { name: 'Zed', lang: 'en-US', voiceURI: 'dev', localService: true }];
+      const s = window.speechSynthesis; s.getVoices = () => V; window.good = window.name === 'none' ? '' : 'dev'; window.tried = [];
+      Object.defineProperty(SpeechSynthesisUtterance.prototype, 'voice', { set(v) { this.v = v; }, get() { return this.v; } });
+      s.speak = u => { window.tried.push(u.v?.voiceURI); if (u.v?.voiceURI === window.good) setTimeout(() => u.onstart?.(), 5); };
+    });
+    await p.reload(); await p.click('text=Hear it again'); await p.waitForTimeout(3500); assert.equal(await p.evaluate(() => tried.at(-1)), 'dev'); assert.ok(await p.locator('#mute').isHidden());
+    await p.evaluate(() => { tried.length = 0; }); await p.click('text=Hear it again'); await p.waitForTimeout(200); assert.equal(await p.evaluate(() => tried[0]), 'dev');
+    await p.evaluate(() => { good = 'x'; }); await p.click('text=Hear it again'); await p.waitForSelector('#mute:not([hidden])', { timeout: 12000 });
+  },
   async 'example 1 by dragging'() {
     const p = await open(); for (const l of ['Get the ball', 'Throw to first']) { const a = await mid(p.locator('.me')), z = await mid(zone(p, l)); await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move(...z, { steps: 5 }); await p.mouse.up(); }
     await p.click('text=Make the play'); assert.match(await p.textContent('#result'), /Right play/); await p.waitForSelector('text=Watch it again'); assert.equal(await p.locator('.stamp').count(), 1);

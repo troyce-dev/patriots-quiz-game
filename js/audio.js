@@ -1,7 +1,7 @@
 /* The coach's voice (browser speech) and field sounds (made with Web Audio, no files). */
 const Sound = (() => {
   const synth = window.speechSynthesis || null;
-  let voices = [], ac = null, voiceOn = true, soundOn = true, pick = '', token = 0, onVoices = () => {};
+  let voices = [], ac = null, voiceOn = true, soundOn = true, pick = '', token = 0, onVoices = () => {}, onStatus = () => {}, works = '', queue = []; // queue: browsers can drop speech nothing points to
   const MALE = /daniel|alex\b|fred|aaron|arthur|gordon|rishi|guy|davis|david|mark|james|ryan|andrew|brian|christopher|eric|roger|steffan|\bmale/i;
 
   function load() {
@@ -18,17 +18,25 @@ const Sound = (() => {
     const busy = stop();
     if (!synth || !voiceOn || !text) return;
     const mine = token, parts = String(text).replace(/(\d)-(\d)-(\d)/g, '$1 $2 $3').match(/[^.!?]+[.!?]*"?/g) || [];
-    const v = voices.find(x => x.voiceURI === pick) || voices[0];
-    const go = () => {
+    /* If a voice never starts (online voices fail on some networks), try one stored on the device, then the browser's own choice. */
+    const first = voices.find(x => x.voiceURI === (works || pick)) || voices[0], tries = [first, voices.find(x => x.localService && x !== first), null].filter((v, k, a) => v !== undefined && a.indexOf(v) === k);
+    const go = n => {
       if (mine !== token) return;
-      for (const p of parts) {
+      if (n >= tries.length) { onStatus('silent'); return; }
+      const v = tries[n]; let started = false, moved = false;
+      const fail = () => { if (mine !== token || started || moved) return; moved = true; synth.cancel(); setTimeout(() => go(n + 1), 80); };
+      queue = parts.map(p => {
         const u = new SpeechSynthesisUtterance(p.trim());
         if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
-        u.rate = 1; u.pitch = 0.92; synth.speak(u);
-      }
+        u.rate = 1; u.pitch = 0.92;
+        u.onstart = () => { if (mine !== token || moved) return; started = true; if (v) works = v.voiceURI; onStatus('ok'); };
+        u.onerror = e => { if (e.error === 'not-allowed') { moved = true; if (mine === token) onStatus('silent'); } else fail(); };
+        return u;
+      });
+      synth.resume(); queue.forEach(u => synth.speak(u)); setTimeout(fail, 3000);
     };
     /* right away inside the tap, which phones require; a short wait only after cutting off other speech */
-    if (busy) setTimeout(go, 60); else go();
+    if (busy) setTimeout(() => go(0), 60); else go(0);
   }
 
   function ctx() {
@@ -55,8 +63,9 @@ const Sound = (() => {
   }
   return {
     say, stop, unlock: ctx, hasVoice: !!synth,
+    onStatus(f) { onStatus = f; },
     onVoices(f) { onVoices = f; f(voices); },
-    set(o) { if ('voice' in o) { voiceOn = o.voice; if (!voiceOn) stop(); } if ('sound' in o) soundOn = o.sound; if ('pick' in o) pick = o.pick || ''; },
+    set(o) { if ('voice' in o) { voiceOn = o.voice; if (!voiceOn) stop(); } if ('sound' in o) soundOn = o.sound; if ('pick' in o) { if (pick !== (o.pick || '')) works = ''; pick = o.pick || ''; } },
     bat() { noise(0.07, 1900, 1.2, 1); tone(950, 0.06, 0.35, 0, 'square'); },
     glove() { noise(0.09, 480, 1.1, 0.9); },
     drop() { tone(300, 0.08, 0.2); },
