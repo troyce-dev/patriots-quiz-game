@@ -20,7 +20,7 @@ const Sound = (() => {
 
   function stop() { token++; player.pause(); if (synth && (synth.speaking || synth.pending)) synth.cancel(); onStatus('quiet'); }
   /* one file per sentence, played in order on one player: phones only trust a player that was started by a tap */
-  function say(text) {
+  function say(text, onLine) {
     stop();
     if (!voiceOn || !text) return;
     const mine = token, lines = Engine.sentences(text);
@@ -28,8 +28,8 @@ const Sound = (() => {
       if (mine !== token) return;
       if (i >= lines.length) { onStatus('quiet'); return; }
       let over = false; const once = f => () => { if (!over && mine === token) { over = true; f(); } };
-      const missing = once(() => device(lines[i], mine, () => next(i + 1)));
-      player.onplaying = () => { if (mine === token) onStatus('talking'); };
+      const missing = once(() => { onLine?.(i); device(lines[i], mine, () => next(i + 1)); });
+      player.onplaying = () => { if (mine === token) { onStatus('talking'); onLine?.(i); } };
       player.onended = once(() => next(i + 1)); player.onerror = missing;
       const start = src => { if (mine !== token) return; player.src = src; player.play()?.catch(e => { if (e.name === 'NotAllowedError') once(() => onStatus('blocked'))(); else if (e.name !== 'AbortError') missing(); }); };
       const src = source(lines[i]); if (typeof src === 'string') start(src); else src.then(start, missing);

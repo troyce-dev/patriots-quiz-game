@@ -11,13 +11,23 @@ async function open(state, opt = {}) {
   p.on('pageerror', e => errs.push(e.message)); if (!opt.real) await p.addInitScript(mock);
   if (state?.cur || !state) state = { ...state, run: { id: 't', n: 't', g: 70, ids: Array(9).fill(state?.cur || 'gb-2B|001|0|back|2B'), got: [] } };
   await p.addInitScript(([k, v]) => { if (v && !localStorage.getItem(k)) localStorage.setItem(k, v); }, [KEY, state && JSON.stringify(state)]);
-  await p.goto(URL); await p.waitForSelector('.me'); if (!opt.cold && await p.locator('#start').isVisible()) await p.click('#start'); return p;
+  await p.goto(URL); await p.waitForSelector('.me'); if (!opt.cold) { if (await p.locator('#start').isVisible()) await p.click('#start'); await p.waitForSelector('.zone'); } return p;
 }
 const zone = (p, l) => p.locator(`.zone[aria-label="${l}"] circle.r`);
 const mid = async l => { const r = await l.boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
 const tap = async (p, l) => p.mouse.click(...await mid(zone(p, l)));
 const phone = { viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true };
 const T = {
+  async 'the ball rolls out on the right line, then the choices appear'() {
+    const p = await open(null, { cold: true }); await p.evaluate(() => { HTMLMediaElement.prototype.play = function () { window.said.push(this.src.split('/').pop()); window.el = this; return Promise.resolve(); }; window.step = f => { el.onplaying(); if (f) el.onended(); }; });
+    const at = () => p.evaluate(() => { const m = [...document.querySelectorAll('#field g')].find(g => g.innerHTML.startsWith('<circle r="3.6')).at; return m.map(Math.round); });
+    await p.click('#start'); for (let i = 0; i < 2; i++) await p.evaluate(() => step(true)); await p.waitForTimeout(150); assert.deepEqual(await at(), [0, 60]); assert.equal(await p.locator('.zone').count(), 0);
+    await p.evaluate(() => step(false)); assert.match((await heard(p)), /Ground ball to the second baseman\.$/); await p.waitForTimeout(500); const mid = await at(); assert.ok(mid[1] > 5 && mid[1] < 106); assert.equal(await p.locator('.zone').count(), 0);
+    await p.waitForSelector('.zone'); assert.deepEqual(await at(), [27, 106]);
+    await p.click('text=Hear it again'); assert.equal(await p.locator('.zone').count(), 0); await p.click('#field', { position: { x: 30, y: 300 } }); await p.waitForSelector('.zone', { timeout: 2500 });
+    await tap(p, 'Get the ball'); await p.click('text=Start over'); assert.deepEqual(await at(), [27, 106]); assert.ok(await p.locator('.zone').count());
+  },
+  async 'voice off: the ball still rolls by itself'() { const p = await open({ cur: 'xb-LC|100|1|-|SS', set: { voice: false } }); assert.ok(await p.locator('.zone').count() > 3); },
   async 'opens on a different play each time'() {
     const p = await open({ pts: 1 }, { cold: true }), ids = []; for (let i = 0; i < 8; i++) { await p.reload(); ids.push(await p.evaluate(k => JSON.parse(localStorage.getItem(k)).cur, KEY)); }
     assert.ok(new Set(ids).size >= 7, ids.join()); ids.forEach((x, i) => assert.notEqual(x, ids[i - 1]));
@@ -43,7 +53,7 @@ const T = {
     const seen = new Set(); for (const l of ['Cutoff to home', 'Cover 3rd', 'Cover 2nd']) { const p = await open({ cur: 'si-LF|010|0|-|3B' }); if (await zone(p, l).count()) { await tap(p, l); seen.add((await p.textContent('#steps')).replace(/You go: (Cutoff to home|Cover ...)/, '')); } } assert.equal(seen.size, 1);
   },
   async 'keyboard only, focus kept, first call read'() {
-    const p = await open(null, { cold: true }); await p.locator('.zone[aria-label="Get the ball"]').focus(); await p.keyboard.press('Enter'); assert.match(await p.evaluate(() => document.activeElement.getAttribute('aria-label')), /Throw/); assert.ok(await p.evaluate(() => said.length)); await p.keyboard.press('Enter'); assert.ok(await p.locator('text=Make the play').isEnabled());
+    const p = await open(null, { cold: true }); await p.locator('#start').focus(); await p.keyboard.press('Enter'); await p.waitForSelector('.zone'); await p.locator('.zone[aria-label="Get the ball"]').focus(); await p.keyboard.press('Enter'); assert.match(await p.evaluate(() => document.activeElement.getAttribute('aria-label')), /Throw/); assert.ok(await p.evaluate(() => said.length)); await p.keyboard.press('Enter'); assert.ok(await p.locator('text=Make the play').isEnabled());
   },
   async 'reduced motion still shows both outs and throws'() {
     const p = await open({ cur: 'gb-3B|110|1|-|2B' }, { reducedMotion: 'reduce' }); await tap(p, 'Cover 2nd'); await tap(p, 'Throw to first'); await p.click('text=Make the play'); await p.waitForTimeout(100); assert.equal(await p.locator('.stamp').count(), 2); assert.equal(await p.locator('#field path[stroke-dasharray="5 4"]').count(), 2);
@@ -51,6 +61,7 @@ const T = {
   async 'a whole assignment, score stays up, leaving works with no matches'() {
     const p = await open({ filter: { bases: ['000'], group: ['running'] } }); await p.goto(URL + '#assignments'); await p.locator('.pack button').first().click();
     for (let i = 0; i < 8; i++) {
+      await p.waitForSelector('.zone');
       for (let k = 0; k < 2 && await p.locator('.zone').count() && !await p.locator('button:text-is("Make the play")').isEnabled(); k++) { await p.locator('.zone').first().focus(); await p.keyboard.press('Enter'); }
       await p.click('text=Make the play'); await p.click(i < 7 ? 'button:text-is("Next play")' : 'text=See your score');
     }

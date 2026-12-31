@@ -44,8 +44,8 @@ const Field = (() => {
     <path d="M-174 -174V-206M174 -174V-206" stroke="#ffe04a" stroke-width="2.4"/>
     ${['B1', 'B2', 'B3'].map(b => { const p = E.BASE[b]; return `<rect x="${p[0] - 3.4}" y="${-p[1] - 3.4}" width="6.800" height="6.800" fill="#fff" stroke="#0004" stroke-width=".6" transform="rotate(45 ${p[0]} ${-p[1]})"/>`; }).join('')}
     <path d="M-3.400 -2.500H3.400V1L0 4.200L-3.400 1Z" fill="#fff"/>`;
-    for (const k of ['zones', 'marks', 'runners', 'men', 'labels', 'air']) L[k] = el('g', {}, svg);
-    L.zones.setAttribute('id', 'zones'); L.air.setAttribute('pointer-events', 'none'); L.labels.setAttribute('pointer-events', 'none'); for (const k of ['marks', 'runners', 'men']) L[k].setAttribute('pointer-events', 'none');
+    for (const k of ['trail', 'zones', 'marks', 'runners', 'men', 'labels', 'air']) L[k] = el('g', {}, svg);
+    L.zones.setAttribute('id', 'zones'); L.air.setAttribute('pointer-events', 'none'); L.labels.setAttribute('pointer-events', 'none'); for (const k of ['trail', 'marks', 'runners', 'men']) L[k].setAttribute('pointer-events', 'none');
   }
 
   /* ---- people ---- */
@@ -69,18 +69,39 @@ const Field = (() => {
   }
 
   /* ---- scene ---- */
-  function show(s, handlers) {
+  /* with hold, the zones stay hidden and the ball waits on the mound until roll() */
+  function show(s, handlers, hold) {
     run++; S = s; cb = handlers || {}; pickMove = pickThrow = null; drag = rows = null;
     for (const k in L) L[k].replaceChildren();
     men = {}; runners = {};
     for (const p of E.POS.slice().sort((a, b) => S.play.start[b][1] - S.play.start[a][1])) if (p !== s.pos) men[p] = person(p, false);
     men[s.pos] = person(s.pos, true);
     ball = el('g', {}, L.air); ball.innerHTML = '<circle r="3.600" fill="#fff" stroke="#333" stroke-width=".5"/><path d="M-2 -2.700Q-.3 0 -2 2.700M2 -2.700Q.3 0 2 2.700" fill="none" stroke="#d7263d" stroke-width=".7"/>';
-    reset(); setMode(s.job.has ? 'throw' : 'move');
+    reset(); if (hold) setMode('wait'); else { trip(1); decide(); }
+  }
+  const decide = () => setMode(S.job.has ? 'throw' : 'move');
+  /* the ball's trip before the decision: f runs from 0 (contact) to 1 (where the fielder has to deal with it) */
+  function trip(f) {
+    const c = S.play, batted = c.g !== 'running', high = { pop: 95, fly: 60, liner: 22 }[c.g] || 0, to = c.ball;
+    const from = batted ? [0, 2] : c.id === 'rd-3H' ? to : [0, 58];
+    /* balls in the air stop just before they come down, so it is clear nobody has caught them yet */
+    const at = k => [E.lerp(from, to, high ? k : 1 - (1 - k) ** 1.6), high ? high * Math.sin(Math.PI * 0.975 * k) : 0], [p, h] = at(f);
+    const hop = c.g === 'ground' || c.g === 'bunt' || c.id === 'wp' ? Math.abs(Math.sin(f * 14)) * 5 * (1 - f) : 0;
+    placeBall(p, h + hop - (!batted && c.id !== 'wp' ? 0 : 7));
+    L.trail.replaceChildren();
+    if (E.dist(from, to) > 8) { const pts = []; for (let i = 0; i <= 30 * f; i++) { const [q, y] = at(i / 30); pts.push(`${q[0].toFixed(1)} ${(-q[1] - y - 2).toFixed(1)}`); } if (pts.length > 1) el('path', { d: 'M' + pts.join('L'), fill: 'none', stroke: '#fff', 'stroke-width': 2.6, 'stroke-linecap': 'round', 'stroke-dasharray': '0.1 6' }, L.trail); }
+    if (high) el('ellipse', { cx: to[0], cy: -to[1], rx: 6 * f, ry: 2.4 * f, fill: '#0007' }, L.trail);
+  }
+  async function roll() {
+    const id = ++run, c = S.play; setMode('wait');
+    if (c.g !== 'running' && svg.getClientRects().length) Sound.bat();
+    const ms = { ground: 1100, bunt: 1000, liner: 600, single: 1400, extra: 1900, fly: 1700, pop: 1800 }[c.g] || (c.id === 'wp' ? 900 : 450);
+    if (await tween(ms, trip, id)) { decide(); return true; }
+    return false;
   }
   const BASEOF = { 1: 'B1', 2: 'B2', 3: 'B3' };
   function reset() {
-    const c = S.play; L.runners.replaceChildren(); L.marks.replaceChildren(); runners = {};
+    const c = S.play; L.runners.replaceChildren(); L.marks.replaceChildren(); L.trail.replaceChildren(); runners = {};
     for (const p in men) put(men[p], c.start[p]);
     const mk = k => { const g = el('g', {}, L.runners); g.innerHTML = body('#8a8f98', '#23262b', '#e6e6e6', false); runners[k] = g; return g; };
     for (const k of [1, 2, 3]) if (c.b[k - 1]) put(mk(k), c.rFrom?.[k] || lead(k));
@@ -119,7 +140,8 @@ const Field = (() => {
   const zoneOf = z => zonesNow.find(x => x.z === z);
   function setMode(m) {
     mode = m; L.marks.replaceChildren(); readout.textContent = '';
-    if (m === 'move') { put(men[S.pos], S.play.start[S.pos]); drawZones(S.options); }
+    if (m === 'wait') { L.zones.replaceChildren(); L.labels.replaceChildren(); zonesNow = []; L.trail.replaceChildren(); placeBall(S.play.id === 'rd-3H' ? S.play.ball : [0, 60]); }
+    else if (m === 'move') { put(men[S.pos], S.play.start[S.pos]); drawZones(S.options); }
     else if (m === 'throw') {
       const p = S.job.has ? S.play.ball : S.options.find(o => o.z === pickMove).p;
       put(men[S.pos], p); drawZones(S.throws.filter(t => E.dist(t.p, p) > 12)); placeBall(E.add(p, [-9, 0]));
@@ -262,5 +284,5 @@ const Field = (() => {
     if (mode === 'off') { if (rows) showRows(); } else { const list = zonesNow.map(({ g, ...o }) => o), a = men[S.pos].at; drawZones(list); put(men[S.pos], a); if (pickThrow || pickMove) mark(mode === 'throw' ? pickThrow : pickMove); }
   }
   park(); const watch = new ResizeObserver(size); watch.observe(svg); size();
-  return { show, setMode, play, set slow(v) { slow = v; }, stop() { run++; } };
+  return { show, setMode, roll, play, set slow(v) { slow = v; }, stop() { run++; } };
 })();

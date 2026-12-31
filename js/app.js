@@ -114,16 +114,31 @@ function pickNext() {
 }
 
 /* ---------- playing ---------- */
-let S = null, move = null, thr = null, phase = 'idle', spoken = false, result = null, animating = false;
+let S = null, move = null, thr = null, phase = 'idle', spoken = false, rolling = false, cueAt = 0, keys = false, result = null, animating = false;
 function next(id, quiet) {
   id = id || pickNext();
   if (!id) { toast('No plays match those choices. Turn some off.'); return; }
   S = E.scenario(id); D.cur = id; save(); move = thr = result = null; phase = S.job.has ? 'throw' : 'move'; animating = false; Sound.stop();
-  Field.show(S, { moved, threw }); spoken = false; Sound.preload(S.setup.join(' ')); if (!quiet) speakSetup(); draw();
+  Field.show(S, { moved, threw }, true); rolling = true; spoken = false; clearTimeout(cueAt); Sound.preload(S.setup.join(' '));
+  if (!quiet) speakSetup(); else if ($('start').hidden) cueAt = setTimeout(cue, 400);
+  draw();
 }
+/* the ball is hit when the coach gets to that line; then the choices light up */
+async function cue() {
+  clearTimeout(cueAt); if (!rolling || rolling === 'going') return; rolling = 'going'; const s = S;
+  if (await Field.roll() && S === s) { rolling = false; draw(); if (keys && document.activeElement === document.body) $('field').querySelector('.zone')?.focus({ preventScroll: true }); }
+}
+$('field').addEventListener('pointerdown', () => { if (rolling === true) cue(); });
 /* on a phone the buttons sit below the field, so bring the field back into view */
 function seeField() { const w = document.querySelector('.fieldwrap'); if (w.getBoundingClientRect().top < 0) w.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
-function speakSetup() { spoken = true; $('start').hidden = true; Sound.say(S.setup.join(' ')); }
+function speakSetup() {
+  spoken = true; $('start').hidden = true;
+  /* before anything is picked, hearing it again also shows the hit again */
+  if (!move && !thr && (phase === 'move' || phase === 'throw')) { rolling = true; Field.setMode('wait'); draw(); }
+  const hit = E.sentences(S.setup.slice(0, -2).join(' ')).length;
+  clearTimeout(cueAt); if (rolling) cueAt = setTimeout(cue, D.set.voice ? 12000 : 400);
+  Sound.say(S.setup.join(' '), i => { if (i === hit) cue(); });
+}
 /* fielding, covering a base or being a cutoff man may lead to a throw */
 const mayThrow = z => S.job.thr && (S.job.ok[z] || ['field', 'cover', 'cutoff'].includes(E.KIND[z]));
 function moved(z) {
@@ -134,7 +149,7 @@ function moved(z) {
 }
 function threw(z) { thr = z; phase = 'ready'; warm(); draw(); }
 const verdictText = r => [VERDICT[r.grade], ...r.steps.map(s => s.text), r.lesson].join(' '), warm = () => Sound.preload(verdictText(E.grade(S, move, thr)));
-function undo() { move = thr = null; phase = S.job.has ? 'throw' : 'move'; Field.show(S, { moved, threw }); draw(); }
+function undo() { rolling = false; move = thr = null; phase = S.job.has ? 'throw' : 'move'; Field.show(S, { moved, threw }); draw(); }
 async function submit() {
   if (phase !== 'ready') return;
   phase = 'done'; const g = E.grade(S, move, thr); result = { ...g, move, thr };
@@ -170,7 +185,8 @@ function draw() {
   const t = S.setup; $('call').innerHTML = `${t.slice(0, -1).map(esc).join(' ')} <b>${esc(t[t.length - 1])}</b>`;
   /* steps */
   const st = [];
-  if (phase !== 'done') {
+  if (rolling) st.push(['now', 'Watch the ball. Tap the field to skip ahead.']);
+  else if (phase !== 'done') {
     if (!S.job.has) st.push(move ? ['done', `You go: ${zName(move)}`] : ['now', 'Drag the red player to a glowing zone, or tap the zone.']);
     if (move && mayThrow(move) || S.job.has) st.push(thr ? ['done', tName(thr)] : ['now', (!move || move === 'BALL' ? '' : (S.job.thr.prompt || 'If the ball comes to you there, where does it go?') + ' ') + 'Drag from your player to the base you want, or tap it.']);
   }
@@ -277,7 +293,7 @@ let armed = 0; $('reset').onclick = e => {
 const repeat = () => phase === 'end' ? sayEnd() : phase === 'done' ? explain() : speakSetup();
 function applySet() { Sound.set(D.set); Field.slow = D.set.slow; for (const k of ['voice', 'sound', 'slow']) $('t-' + k).setAttribute('aria-pressed', D.set[k]); }
 for (const k of ['voice', 'sound', 'slow']) $('t-' + k).onclick = () => { D.set[k] = !D.set[k]; save(); applySet(); if (k === 'voice' && D.set.voice) repeat(); };
-Sound.onStatus(x => { $('talk').classList.toggle('on', x === 'talking'); if (x !== 'quiet') $('mute').hidden = x !== 'blocked'; });
+Sound.onStatus(x => { $('talk').classList.toggle('on', x === 'talking'); if (x === 'blocked') cue(); if (x !== 'quiet') $('mute').hidden = x !== 'blocked'; });
 
 /* ---------- pages ---------- */
 function route() {
@@ -290,15 +306,18 @@ function route() {
 addEventListener('hashchange', route);
 /* browsers only allow sound after the first tap */
 function firstTouch(e) {
+  keys = e.type === 'keydown'; // only keyboard players need a zone focused for them
   if (e.type === 'keydown' && ['Escape', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
-  Sound.unlock(); if (!spoken && phase !== 'done' && phase !== 'end' && S && !$('v-practice').hidden && !e.target.closest?.('nav,button,.filters')) speakSetup();
+  Sound.unlock(); if (!$('start').hidden) return; // Play ball starts everything
+  if (!spoken && !rolling && phase !== 'done' && phase !== 'end' && S && !$('v-practice').hidden && !e.target.closest?.('nav,button,.filters')) { spoken = true; Sound.say(S.setup.join(' ')); }
 }
 addEventListener('pointerup', firstTouch, true); addEventListener('keydown', firstTouch, true);
 
 applySet(); drawFilters();
 if (D.run?.end) D.run = null;
+$('start').hidden = !D.set.voice;
 next(null, true); // a new shuffled play every time, or the next one in an unfinished assignment
 if (!S) { D.filter = cleanFilter({}); drawFilters(); next(null, true); }
-$('start').hidden = !D.set.voice; $('start').onclick = () => { Sound.unlock(); speakSetup(); $('field').querySelector('.zone')?.focus({ preventScroll: true }); };
+$('start').onclick = () => { Sound.unlock(); speakSetup(); };
 route();
 }
