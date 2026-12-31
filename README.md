@@ -8,6 +8,7 @@ It is a plain website: no build step, no accounts, no server. Open `index.html`,
 
 - **6,543 situations**: every sensible mix of play, runners, outs and position. They are worked out by rules in `js/engine.js`, not typed in one by one.
 - **Practice filters**: position, runners, outs, kind of play, and kind of job. "Work on my weak spots" picks what the player misses most, and missed plays come back later.
+- **League**: regular baseball, or Little League with no leading off. Little League runners stay on the base until the pitch reaches the batter, so pickoffs are left out. Assignments and their codes keep the league they were made with.
 - **Assignments**: eight built in. Coaches can make their own and share them as a code. Everyone gets the same plays on the same try.
 - **Points, levels and 18 trophies**, saved in the player's own browser.
 

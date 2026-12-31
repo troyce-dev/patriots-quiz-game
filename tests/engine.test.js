@@ -9,7 +9,7 @@ test('there are thousands of scenarios and ids are unique', () => {
 });
 
 test('every scenario is complete and playable', () => {
-  for (const { id } of E.all()) {
+  for (const { id } of [...E.all(), ...E.all(true)]) {
     const s = E.scenario(id), c = s.play;
     for (const p of E.POS) {
       const j = c.jobs[p]; assert.ok(j, id + ' no job for ' + p);
@@ -37,7 +37,7 @@ test('every scenario is complete and playable', () => {
 });
 
 test('each throw goes to a player who is actually there', () => {
-  for (const { id } of E.all()) {
+  for (const { id } of [...E.all(), ...E.all(true)]) {
     const c = E.scenario(id).play;
     let at = null;
     for (const l of c.legs) {
@@ -51,7 +51,7 @@ test('each throw goes to a player who is actually there', () => {
 });
 
 test('nobody shares a base, and nobody else goes for the ball', () => {
-  for (const { id } of E.all()) {
+  for (const { id } of [...E.all(), ...E.all(true)]) {
     const c = E.scenario(id).play, seen = {};
     for (const p of E.POS) { const z = c.jobs[p].zone; if (['B1', 'B2', 'B3', 'BH', 'BALL'].includes(z)) { assert.ok(!seen[z], `${id}: ${p} and ${seen[z]} at ${z}`); seen[z] = p; } }
     assert.equal(c.jobs[c.F].zone, 'BALL');
@@ -75,4 +75,11 @@ test('every line the coach can say is recorded', () => {
   const fs = require('node:fs'), lines = require('../tools/lines.js')(), have = new Set(fs.readdirSync(__dirname + '/../audio'));
   assert.deepEqual(lines.filter(l => !have.has(E.clip(l))), []);
   assert.equal(new Set(lines.map(E.clip)).size, lines.length);
+});
+test('Little League: no leads, no pickoffs, its own list', () => {
+  const l = E.find({ level: 'little' }), r = E.find({});
+  assert.ok(l.length > 6000); assert.ok(!l.some(x => x.id.startsWith('rd-12')) && r.some(x => x.id.startsWith('rd-12')));
+  assert.ok(l.every(x => x.id.endsWith('|L')) && !r.some(x => x.id.endsWith('|L')));
+  for (const { id } of l) { const s = E.scenario(id); for (const m of s.options.length ? s.options.map(o => o.z) : [null]) for (const t of s.throws || [null]) assert.ok(!/\blean|\bpick(s|ed)? off|pickoff|leadoff|\blead(s|ing)? off|(take|takes|taking|big|his) (a )?lead\b(?! runner)|strayed|secondary lead/i.test(s.setup.join(' ') + E.grade(s, m, t && t.z).steps.map(x => x.text).join(' ') + s.play.lesson), id); }
+  assert.equal(E.scenario('rd-12|100|0|-|SS|L'), null); assert.equal(E.scenario('gb-2B|000|0|-|P|X'), null);
 });

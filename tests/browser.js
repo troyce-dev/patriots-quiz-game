@@ -27,6 +27,14 @@ const T = {
     await p.click('text=Hear it again'); assert.equal(await p.locator('.zone').count(), 0); await p.click('#field', { position: { x: 30, y: 300 } }); await p.waitForSelector('.zone', { timeout: 2500 });
     await tap(p, 'Get the ball'); await p.click('text=Start over'); assert.deepEqual(await at(), [27, 106]); assert.ok(await p.locator('.zone').count());
   },
+  async 'Little League: runners on the bag, own assignments and codes, kept after reload'() {
+    const p = await open({ pts: 1 }); const n = await p.textContent('#count'); await p.click('#f-level-little'); assert.notEqual(await p.textContent('#count'), n); await p.waitForSelector('.zone');
+    for (let i = 0; i < 5; i++) { assert.match(await p.evaluate(k => JSON.parse(localStorage.getItem(k)).cur, KEY), /\|L$/); assert.ok(await p.locator('#league').isVisible()); await p.click('button:text-is("Skip")'); }
+    await p.click('#f-clear'); assert.equal(await p.getAttribute('#f-level-little', 'aria-pressed'), 'true');
+    await p.goto(URL + '#assignments'); await p.click('text=Make the code'); const code = await p.inputValue('#codeout'); await p.fill('#codein', code); await p.click('text=Add assignment'); assert.match(await p.locator('.pack').last().textContent(), /Little League/);
+    await p.locator('.pack button').first().click(); assert.ok(await p.evaluate(k => JSON.parse(localStorage.getItem(k)).run.ids.every(x => x.endsWith('|L')), KEY));
+    const q = await open({ cur: 'gb-SS|111|0|back|P|L' }); const at = await q.evaluate(() => [...document.querySelectorAll('#field g')].filter(g => g.at && g.innerHTML.includes('#8a8f98')).map(g => g.at.map(Math.round).join())); for (const x of ['64,64', '0,127', '-64,64']) assert.ok(at.includes(x), at.join(' '));
+  },
   async 'voice off: the ball still rolls by itself'() { const p = await open({ cur: 'xb-LC|100|1|-|SS', set: { voice: false } }); assert.ok(await p.locator('.zone').count() > 3); },
   async 'opens on a different play each time'() {
     const p = await open({ pts: 1 }, { cold: true }), ids = []; for (let i = 0; i < 8; i++) { await p.reload(); ids.push(await p.evaluate(k => JSON.parse(localStorage.getItem(k)).cur, KEY)); }

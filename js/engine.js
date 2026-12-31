@@ -71,8 +71,18 @@ def('wp', 'running', 'C', [-14, -34], 'Wild pitch. It gets past the catcher and 
 def('rd-12', 'running', '1B', [48, 78], 'The pitcher picks off the runner at first. The first baseman has the ball and the runner is caught between first and second.');
 def('rd-3H', 'running', 'C', [-14, 12], 'The runner on third is caught between third and home. The catcher has the ball and is running at him.');
 
+/* Little League: runners stay on the base until the pitch reaches the batter, so there are no leads and no pickoffs.
+   Steals and wild pitches stay in, because the runner may go once the pitch gets there. */
+const LITTLE_CALL = {
+  'st-2': 'The pitch reaches the batter and the runner on first takes off for second.',
+  'st-3': 'The pitch reaches the batter and the runner on second takes off for third.',
+  'st-13': 'First-and-third play. The pitch reaches the batter and the runner on first takes off for second.'
+};
+const callText = (id, little) => !little ? PLAYS[id].call : LITTLE_CALL[id] || PLAYS[id].call.replace('The runners were leaning.', 'The runners took off on the hit.');
+
 /* which base/out states each play makes sense in */
-function applies(id, b, o) {
+function applies(id, b, o, little) {
+  if (little && id === 'rd-12') return false;
   const g = PLAYS[id].group, any = b[0] || b[1] || b[2];
   switch (g) {
     case 'bunt': return any && o < 2;
@@ -105,14 +115,14 @@ function basesText(b) {
 const cap = s => s[0].toUpperCase() + s.slice(1);
 
 /* ---------- building a play ---------- */
-function build(id, b, o, v) {
+function build(id, b, o, v, little) {
   const pl = PLAYS[id], g = pl.group, F = pl.F;
   const [r1, r2, r3] = b, any = r1 || r2 || r3, loaded = r1 && r2 && r3, tight = v === 'in';
   let ball = pl.ball.slice();
   if (g === 'ground' && tight && { '1B': 1, '2B': 1, '3B': 1, SS: 1 }[F]) {
     ball = { '1B': [38, 52], '3B': [-38, 52], '2B': [24, 84], SS: [-24, 84] }[F];
   }
-  const ctx = { id, g, F, b, o, v, ball, tight, jobs: {}, legs: [], outs: [], runTo: {}, target: null, start: tight && g === 'ground' ? START_IN : g === 'bunt' ? START_BUNT : START };
+  const ctx = { id, g, F, b, o, v, little: !!little, ball, tight, jobs: {}, legs: [], outs: [], runTo: {}, target: null, start: tight && g === 'ground' ? START_IN : g === 'bunt' ? START_BUNT : START };
   const J = (p, zone, why, extra) => { ctx.jobs[p] = Object.assign({ zone, why, ok: {} }, extra); };
   const nm = p => 'the ' + POS_NAME[p];
 
@@ -123,6 +133,7 @@ function build(id, b, o, v) {
   else if (g === 'pop') pop();
   else running();
 
+  if (little && id.startsWith('st-')) ctx.lesson = 'In Little League the runner has to wait for the pitch to reach the batter, so a quick, accurate throw has a good chance. ' + ctx.lesson;
   zones(ctx);
   return ctx;
 
@@ -143,7 +154,7 @@ function build(id, b, o, v) {
 
     J(F, 'BALL', gb ? 'It is hit to you, so go get it. Field it out in front, then make the throw.' : 'Catch it first. That is one out already.', { thr: { best: d.best, ok: d.ok, why: d.why } });
 
-    if (F !== '1B') J('1B', 'B1', gb ? 'Get to the bag early and give a big target. ' + (d.seq.includes('B1') ? 'The throw is coming to you.' : 'The next throw could be to you.') : 'Get back to the bag. ' + (r1 ? 'If the runner on first was leaning, you can double him off.' : 'Be a target.'));
+    if (F !== '1B') J('1B', 'B1', gb ? 'Get to the bag early and give a big target. ' + (d.seq.includes('B1') ? 'The throw is coming to you.' : 'The next throw could be to you.') : 'Get back to the bag. ' + (r1 ? little ? 'If the runner on first took off, you can double him off.' : 'If the runner on first was leaning, you can double him off.' : 'Be a target.'));
 
     if (F !== 'P') {
       if (F === '1B') J('P', 'B1', gb ? 'Any ball hit to the right side, the pitcher breaks for first. The first baseman left the bag to field it, so first base is yours.' : r1 ? 'The ball is on the right side, so break for first. If the first baseman cannot beat the runner back to the bag, he needs you there.' : 'Break for first on every ball to the right side. It is a good habit, even though nobody is on first this time.');
@@ -321,6 +332,7 @@ function build(id, b, o, v) {
     const catchIt = fly ? 'Get behind the ball and catch it moving toward your target. ' : 'Charge the ball and field it cleanly. ';
     const ok = {}, lead = T === 'BH' ? (fly ? 'runner on third' : 'runner from second') : T === 'B3' ? (fly ? 'runner on second' : 'runner from first') : 'batter';
     if (T === 'BH' && (r1 || !fly)) ok.B2 = 'If you have no chance at the plate, second keeps the other runners from moving up. Here there is a play at home.';
+    if (little && F === 'RF' && !fly && T === 'B2') ok.B1 = 'On a Little League field you can throw the batter out at first on a hard hit to right, if the first baseman is ready. Second is the usual throw.';
     if (T === 'B3') ok.B2 = 'That is the safe throw if the runner has already stopped. Throwing toward third keeps him from trying.';
     if (T === 'BH' && ((!fly && r1) || (fly && r2))) ok.B3 = 'If you have no chance at the plate, third keeps the next runner from getting there. Here the throw goes home through the cutoff man.';
     J(F, 'BALL', catchIt + (fly ? 'That is your out. Then get rid of it.' : 'Do not let it get by you.'), {
@@ -331,7 +343,7 @@ function build(id, b, o, v) {
       const cut = side === 'RF' ? '2B' : 'SS', cov = cut === 'SS' ? '2B' : 'SS';
       J(cut, 'CUT2', `Go out toward the ball and line up between the ${POS_NAME[F]} and second base. Hands up so he can hit you with the throw.`);
       J(cov, 'B2', `The ${POS_NAME[cut]} went out as the cutoff man, so second base is yours.`);
-      J('1B', 'B1', fly ? (r1 ? 'The runner has to get back to first. Be on the bag in case he strayed too far.' : 'Go to your bag in case the ball is dropped.') : 'Watch the batter touch first, then stay at the bag. If he rounds it too far, you can get him.');
+      J('1B', 'B1', fly ? (r1 ? 'The runner has to get back to first. ' + (little ? 'Be on the bag in case he left too soon.' : 'Be on the bag in case he strayed too far.') : 'Go to your bag in case the ball is dropped.') : 'Watch the batter touch first, then stay at the bag. If he rounds it too far, you can get him.');
       J('3B', 'B3', 'Cover third. ' + (fly && !any ? 'If the ball is dropped, the batter could keep running.' : r3 ? 'The runner will score, but the batter could keep going if the ball gets kicked around.' : 'If the ball gets kicked around, the runner will head your way.'));
       J('P', 'BU2', 'The throw is going to second. Get in line behind the bag and back it up.', { ok: r3 ? { BUH: 'Good thought with a runner on third. The throw is going to second on this one, so back that up.' } : {} });
       J('C', 'BH', any ? 'Stay home and call out the play.' : fly ? 'Home plate is yours in case the ball is dropped.' : 'Home plate is yours. If the ball gets away, the runner could keep going.');
@@ -401,7 +413,7 @@ function build(id, b, o, v) {
     ctx.target = T;
     J(F, 'BALL', 'Go get it. Pick it up with your bare hand if it has stopped.', { thr: { best: 'RELAY', ok: {}, why: `It is too far to throw all the way. Hit the ${POS_NAME[relay]} in the chest with a quick throw and let him do the rest.` } });
     J(relay, 'RELAY', `The ball is on the ${leftSide ? 'left' : 'right'} side, so you are the relay man. Run out toward the ball, line up with ${tn}, and wave your arms.`, { thr: { best: T, ok: {}, prompt: 'If the throw comes to you, where does it go?', why: T === 'BH' ? 'The runner from first is trying to score. Turn to your glove side and throw home.' : (r2 && r3 ? 'Both runs are already in. ' : r2 || r3 ? 'The run is already in. ' : '') + 'The batter is trying for three. Turn to your glove side and throw to third.' } });
-    J(trail, 'TRAIL', `The ${POS_NAME[relay]} is the relay man. Trail about 30 feet behind him in case the throw is high or low, and tell him where to throw.`, { ok: { B2: id === 'xb-RL' ? 'Many teams have the shortstop cover second here and the first baseman trail. Here the first baseman covers second and you trail.' : 'It feels right to cover second, but the first baseman follows the batter there. The relay needs you more.' } });
+    J(trail, 'TRAIL', `The ${POS_NAME[relay]} is the relay man. Trail about ${little ? 20 : 30} feet behind him in case the throw is high or low, and tell him where to throw.`, { ok: { B2: id === 'xb-RL' ? 'Many teams have the shortstop cover second here and the first baseman trail. Here the first baseman covers second and you trail.' : 'It feels right to cover second, but the first baseman follows the batter there. The relay needs you more.' } });
     J('1B', 'B2', 'Watch the batter touch first, then follow him to second and cover the bag. Both middle infielders are out on the relay.', { ok: { B1: 'Nobody is coming back to first on a ball this deep. Second base is empty, so follow the batter there.', ...(id === 'xb-RL' ? { TRAIL: 'Many teams do it this way on a ball in the right-field corner, with the shortstop covering second. Here the shortstop trails and you cover second. Ask your coach which one your team uses.' } : {}) } });
     J('3B', 'B3', T === 'B3' ? 'The throw is coming to you. Line up the relay man and be ready to tag.' : 'Stay at third. If they stop the lead runner, the next play is at your bag.');
     J('C', 'BH', T === 'BH' ? 'The play is coming home. Line up the relay man and give him a target.' : 'Stay home. If the throw to third gets away, the batter will try to score.');
@@ -575,17 +587,19 @@ const KIND_NAME = { field: 'Fielding', cover: 'Covering bases', backup: 'Backing
 const ZLABEL = { BALL: 'Get the ball', B1: 'Cover 1st', B2: 'Cover 2nd', B3: 'Cover 3rd', BH: 'Cover home', BU1: 'Back up 1st', BU2: 'Back up 2nd', BU3: 'Back up 3rd', BUH: 'Back up home', BUF: 'Back up the ball', DEEP: 'Charge in behind', CUT2: 'Cutoff to 2nd', CUT3: 'Cutoff to 3rd', CUTH: 'Cutoff to home', RELAY: 'Relay man', TRAIL: 'Trail the relay', MID: 'Stay in the middle', LANE1: 'Break toward 1st', HALF: 'Halfway, 3rd to home', PEEL: 'Go out and listen', CLEAR: 'Clear out', CHARGE: 'Crash the bunt', CUTM: 'Cut in front of 2nd', FRONT: 'In front of home' };
 
 /* ---------- a full scenario: a play seen from one position ---------- */
-function makeId(play, b, o, v, pos) { return [play, b.map(x => x ? 1 : 0).join(''), o, v, pos].join('|'); }
+/* a sixth part, L, marks a Little League scenario */
+function makeId(play, b, o, v, pos, little) { return [play, b.map(x => x ? 1 : 0).join(''), o, v, pos, ...(little ? ['L'] : [])].join('|'); }
 function parseId(s) {
   const a = String(s).split('|');
-  if (a.length !== 5 || !Object.prototype.hasOwnProperty.call(PLAYS, a[0]) || !/^[01]{3}$/.test(a[1]) || !/^[012]$/.test(a[2]) || !POS.includes(a[4])) return null;
+  const little = a.length === 6 && a[5] === 'L';
+  if (a.length !== 5 && !little || !Object.prototype.hasOwnProperty.call(PLAYS, a[0]) || !/^[01]{3}$/.test(a[1]) || !/^[012]$/.test(a[2]) || !POS.includes(a[4])) return null;
   const b = [...a[1]].map(x => x === '1'), o = +a[2];
-  if (!applies(a[0], b, o) || !variants(a[0], b, o).includes(a[3])) return null;
-  return { play: a[0], b, o, v: a[3], pos: a[4] };
+  if (!applies(a[0], b, o, little) || !variants(a[0], b, o).includes(a[3])) return null;
+  return { play: a[0], b, o, v: a[3], pos: a[4], little };
 }
 function scenario(id) {
   const q = parseId(id); if (!q) return null;
-  const ctx = build(q.play, q.b, q.o, q.v), job = ctx.jobs[q.pos], start = ctx.start[q.pos];
+  const ctx = build(q.play, q.b, q.o, q.v, q.little), job = ctx.jobs[q.pos], start = ctx.start[q.pos];
   const s = { id, pos: q.pos, play: ctx, job, group: ctx.g, b: q.b, o: q.o, kind: KIND[job.zone] };
 
   /* movement choices: the right spot, any reasonable second choice, then tempting wrong ones */
@@ -623,7 +637,7 @@ function setupText(s) {
   if (c.v === 'back') parts.push(c.g === 'bunt' ? 'You are up by three.' : 'You are up by three, infield back.');
   if (c.v === 'R') parts.push('Right-handed batter.');
   if (c.v === 'L') parts.push('Left-handed batter.');
-  parts.push(PLAYS[c.id].call);
+  parts.push(callText(c.id, c.little));
   parts.push(`You are ${s.pos === 'P' || s.pos === 'C' ? 'the ' + POS_NAME[s.pos] : 'playing ' + POS_FIELD[s.pos]}. ${s.job.has ? 'You have the ball. Where does it go?' : 'What would you do on this play?'}`);
   return parts;
 }
@@ -673,24 +687,24 @@ function wrongThrow(s, z) {
 }
 
 /* ---------- listing and filtering ---------- */
-let ALL = null;
-function all() {
-  if (ALL) return ALL;
-  ALL = [];
+const LISTS = {};
+function all(little) {
+  const key = little ? 'L' : 'std'; if (LISTS[key]) return LISTS[key];
+  const ALL = LISTS[key] = [];
   for (const play of Object.keys(PLAYS)) for (let m = 0; m < 8; m++) for (let o = 0; o < 3; o++) {
     const b = [!!(m & 1), !!(m & 2), !!(m & 4)];
-    if (!applies(play, b, o)) continue;
+    if (!applies(play, b, o, little)) continue;
     for (const v of variants(play, b, o)) {
-      const c = build(play, b, o, v);
-      for (const pos of POS) ALL.push({ id: makeId(play, b, o, v, pos), pos, group: PLAYS[play].group, bases: b.map(x => x ? 1 : 0).join(''), outs: o, kind: KIND[c.jobs[pos].zone], thr: !!c.jobs[pos].thr });
+      const c = build(play, b, o, v, little);
+      for (const pos of POS) ALL.push({ id: makeId(play, b, o, v, pos, little), pos, group: PLAYS[play].group, bases: b.map(x => x ? 1 : 0).join(''), outs: o, kind: KIND[c.jobs[pos].zone], thr: !!c.jobs[pos].thr });
     }
   }
   return ALL;
 }
-/* filter = {pos:[], bases:[], outs:[], group:[], kind:[]}; an empty list means any */
+/* filter = {pos:[], bases:[], outs:[], group:[], kind:[]}; an empty list means any; level: 'little' for Little League */
 function find(f) {
   const has = (k, v) => !f[k] || !f[k].length || f[k].includes(v);
-  return all().filter(x => has('pos', x.pos) && has('bases', x.bases) && has('outs', x.outs) && has('group', x.group) && has('kind', x.kind));
+  return all(f.level === 'little').filter(x => has('pos', x.pos) && has('bases', x.bases) && has('outs', x.outs) && has('group', x.group) && has('kind', x.kind));
 }
 
 const api = { POS, POS_NAME, POS_FIELD, BASE, BASE_NAME, START, GROUPS, PLAYS, KIND, KIND_NAME, ZLABEL, OUTS, basesText, zonePos, build, scenario, parseId, makeId, grade, all, find, sentences, clip, hash, dist, lerp, add, unit, sub };

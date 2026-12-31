@@ -109,7 +109,7 @@ const Field = (() => {
     placeBall(c.g === 'running' && c.id !== 'wp' ? c.ball : [0, 60]);
     ball.style.display = '';
   }
-  const lead = k => { const a = E.BASE[BASEOF[k]], b = k === 3 ? E.BASE.BH : E.BASE[BASEOF[k + 1]]; return E.lerp(a, b, 0.09); };
+  const lead = k => { const a = E.BASE[BASEOF[k]]; if (S.play.little) return a; const b = k === 3 ? E.BASE.BH : E.BASE[BASEOF[k + 1]]; return E.lerp(a, b, 0.09); };
   function placeBall(p, h = 0) { ball.at = p; ball.setAttribute('transform', `translate(${p[0].toFixed(2)} ${(-p[1] - 9 - h).toFixed(2)}) scale(${(1 + h / 90).toFixed(3)})`); }
 
   /* ---- zones ---- */

@@ -5,7 +5,8 @@ const cap = s => s[0].toUpperCase() + s.slice(1);
 
 /* ---------- saved progress ---------- */
 const FKEYS = { pos: E.POS, bases: ['000', '100', '010', '001', '110', '101', '011', '111'], outs: [0, 1, 2], group: Object.keys(E.GROUPS), kind: Object.keys(E.KIND_NAME).filter(k => k !== 'throw') };
-const cleanFilter = f => { const o = {}; for (const k in FKEYS) o[k] = Array.isArray(f?.[k]) ? FKEYS[k].filter(v => f[k].includes(v)) : []; return o; };
+const cleanFilter = f => { const o = {}; for (const k in FKEYS) o[k] = Array.isArray(f?.[k]) ? FKEYS[k].filter(v => f[k].includes(v)) : []; if (f?.level === 'little') o.level = 'little'; return o; };
+const noFilter = () => cleanFilter({ level: D.filter.level }); // clears the choices but stays in the same league
 const num = (v, lo, hi, d) => Number.isFinite(+v) && v !== '' && v !== null ? Math.min(hi, Math.max(lo, Math.round(+v))) : d;
 const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
 function load() {
@@ -52,11 +53,13 @@ function decode(s) {
   }
   return null;
 }
-const packs = () => [...PACKS, ...D.custom];
+/* the built-in assignments follow the league that is switched on, and keep a separate score for each */
+const builtIn = level => level !== 'little' ? PACKS : PACKS.map(p => ({ ...p, id: p.id + '-little', f: { ...p.f, level } }));
+const packs = () => [...builtIn(D.filter.level), ...D.custom];
 /* same assignment, same try number = same plays, so a team can compare scores */
 function drawSet(p, tries) {
   const rank = list => list.map(x => [E.hash(p.id + tries + x.id), x]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
-  if (p.each) return rank(E.POS.map(pos => rank(E.find({ pos: [pos] }))[0])).map(x => x.id);
+  if (p.each) return rank(E.POS.map(pos => rank(E.find({ ...p.f, pos: [pos] }))[0])).map(x => x.id);
   const all = rank(E.find(p.f)), out = [], seen = {};
   for (const lim of [1, 3, 99]) for (const x of all) { const k = x.id.split('|')[0]; if (out.length < p.c && !out.includes(x.id) && (seen[k] || 0) < lim) { seen[k] = (seen[k] || 0) + 1; out.push(x.id); } }
   return rank(out.map(id => ({ id }))).map(x => x.id);
@@ -67,7 +70,7 @@ function startRun(p) {
 }
 function leaveRun(quiet) {
   D.run = null; save(); const none = !E.find(D.filter).length; if (none) toast('No plays match your choices, so here is one from the full list.');
-  next(none ? 'gb-2B|001|0|back|2B' : null, quiet); count();
+  next(none ? 'gb-2B|001|0|back|2B' + (D.filter.level === 'little' ? '|L' : '') : null, quiet); count();
 }
 
 /* ---------- trophies and levels ---------- */
@@ -181,7 +184,7 @@ function draw() {
   $('score').innerHTML = `<b>${D.pts.toLocaleString()}</b> points`;
   if (!S) return;
   $('outs').innerHTML = [0, 1].map(i => `<i class="dot ${i < S.o ? 'on' : ''}"></i>`).join('') + `<span hidden>${S.o}</span>`; $('outs').setAttribute('aria-label', E.OUTS[S.o]);
-  $('bases').innerHTML = diamond(S.b.map(Number)); $('you').textContent = S.pos; $('streak').textContent = D.streak;
+  $('bases').innerHTML = diamond(S.b.map(Number)); $('you').textContent = S.pos; $('league').hidden = !S.play.little; $('streak').textContent = D.streak;
   const t = S.setup; $('call').innerHTML = `${t.slice(0, -1).map(esc).join(' ')} <b>${esc(t[t.length - 1])}</b>`;
   /* steps */
   const st = [];
@@ -221,7 +224,7 @@ function showEnd() {
   $('result').innerHTML = `<h3 class="${e.pass ? 'best' : 'okay'}">${e.pass ? 'Assignment passed' : 'Not passed yet'}: ${e.score}%</h3><p>${right} of ${r.ids.length} fully right. Passing is ${r.g}%.${e.bonus ? ' You earned 500 bonus points.' : ''}</p>`;
   sayEnd();
   const text = `${r.n}: ${e.score}% (${right} of ${r.ids.length} fully right), ${e.pass ? 'passed' : 'not passed yet'}, ${new Date().toLocaleDateString()}`;
-  const p = PACKS.concat(D.custom).find(x => x.id === r.id);
+  const p = [...builtIn(), ...builtIn('little'), ...D.custom].find(x => x.id === r.id);
   $('acts').replaceChildren(btn(e.pass ? 'Back to practice' : 'Try again', () => { if (!e.pass && p) startRun(p); else leaveRun(); seeField(); }, 'go'), btn('Copy score for coach', ev => copy(text, ev.target)), btn('All assignments', () => { leaveRun(true); location.hash = 'assignments'; }));
 }
 async function copy(text, b) { const was = b.textContent; try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch { /* not allowed */ } t.remove(); b.textContent = ok ? 'Copied' : 'Could not copy'; } setTimeout(() => { b.textContent = was; }, 1800); }
@@ -229,7 +232,7 @@ async function copy(text, b) { const was = b.textContent; try { await navigator.
 /* ---------- filters ---------- */
 const FUI = [['pos', 'Position', p => `<span title="${cap(E.POS_NAME[p])}">${p}</span>`, p => cap(E.POS_NAME[p])], ['bases', 'Runners on base', b => diamond(b, 34), b => cap(E.basesText([...b].map(x => x === '1')))], ['outs', 'Outs', o => E.OUTS[o], o => E.OUTS[o]], ['group', 'Kind of play', g => E.GROUPS[g], g => E.GROUPS[g]], ['kind', 'Your job', k => E.KIND_NAME[k], k => E.KIND_NAME[k]]];
 function drawFilters() {
-  $('filters').innerHTML = FUI.map(([k, name, html, say]) => `<fieldset><legend>${name}</legend><div class="chips">${FKEYS[k].map(v => `<button type="button" data-k="${k}" data-v="${v}" id="f-${k}-${v}" class="${k === 'bases' ? 'dia' : ''}" aria-label="${say(v)}" title="${say(v)}" aria-pressed="${D.filter[k].includes(v)}">${html(v)}</button>`).join('')}</div></fieldset>`).join('') + `<fieldset><legend>Smart practice</legend><div class="chips"><button type="button" id="f-weak" aria-pressed="${D.weak}">Work on my weak spots</button><button type="button" id="f-clear" class="quiet">Clear all choices</button></div></fieldset>`;
+  $('filters').innerHTML = `<fieldset class="league"><legend>League</legend><div class="chips">${[['', 'Regular baseball', 'Runners take leads'], ['little', 'Little League', 'No leading off']].map(([v, n, d]) => `<button type="button" id="f-level-${v || 'regular'}" data-level="${v}" aria-pressed="${(D.filter.level || '') === v}"><b>${n}</b>${d}</button>`).join('')}</div></fieldset>` + FUI.map(([k, name, html, say]) => `<fieldset><legend>${name}</legend><div class="chips">${FKEYS[k].map(v => `<button type="button" data-k="${k}" data-v="${v}" id="f-${k}-${v}" class="${k === 'bases' ? 'dia' : ''}" aria-label="${say(v)}" title="${say(v)}" aria-pressed="${D.filter[k].includes(v)}">${html(v)}</button>`).join('')}</div></fieldset>`).join('') + `<fieldset><legend>Smart practice</legend><div class="chips"><button type="button" id="f-weak" aria-pressed="${D.weak}">Work on my weak spots</button><button type="button" id="f-clear" class="quiet">Clear all choices</button></div></fieldset>`;
   count();
 }
 function count() {
@@ -237,11 +240,12 @@ function count() {
   $('count').innerHTML = n ? `<b>${n.toLocaleString()}</b> ${n === 1 ? 'situation' : 'situations'} to practice. ${D.run ? 'These start after your assignment.' : 'Pick as many as you like, or none for everything.'}` : 'Nothing matches all of those together. Turn one off.';
   $('nowfilter').textContent = filterText(D.filter);
 }
-const filterText = f => FUI.map(([k, , , say]) => f[k]?.length ? f[k].map(say).join(', ') : '').filter(Boolean).join('; ') || 'every situation';
+const filterText = f => [f.level === 'little' ? 'Little League, no leading off' : '', ...FUI.map(([k, , , say]) => f[k]?.length ? f[k].map(say).join(', ') : '')].filter(Boolean).join('; ') || 'every situation';
 $('filters').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.id === 'f-weak') { D.weak = !D.weak; b.setAttribute('aria-pressed', D.weak); }
-  else if (b.id === 'f-clear') { D.filter = cleanFilter({}); D.weak = false; drawFilters(); $('f-clear').focus(); }
+  if ('level' in b.dataset) { D.filter = cleanFilter({ ...D.filter, level: b.dataset.level }); drawFilters(); $(b.id).focus(); }
+  else if (b.id === 'f-weak') { D.weak = !D.weak; b.setAttribute('aria-pressed', D.weak); }
+  else if (b.id === 'f-clear') { D.filter = noFilter(); D.weak = false; drawFilters(); $('f-clear').focus(); }
   else { const k = b.dataset.k, v = k === 'outs' ? +b.dataset.v : b.dataset.v, a = D.filter[k]; D.filter[k] = a.includes(v) ? a.filter(x => x !== v) : FKEYS[k].filter(x => x === v || a.includes(x)); b.setAttribute('aria-pressed', D.filter[k].includes(v)); count(); }
   save();
   /* an untouched play that no longer fits is swapped right away */
@@ -256,7 +260,7 @@ function drawPacks() {
     const a = document.createElement('div'), h = document.createElement('h3'), t = document.createElement('p'); h.textContent = p.n; t.textContent = `${p.d || cap(filterText(p.f)) + '.'} ${p.c} plays, ${p.g}% to pass.`; a.append(h, t);
     const s = document.createElement('div'); s.className = 'st' + (d?.pass ? ' done' : ''); s.textContent = d ? `${d.pass ? 'Passed' : 'Not passed yet'}, best ${num(d.best, 0, 100, 0)}%` : 'Not started';
     const b = document.createElement('div'); b.append(btn(d ? 'Play again' : 'Start', () => startRun(p), d?.pass ? '' : 'go'));
-    if (!PACKS.includes(p)) b.append(btn('Remove', () => { D.custom = D.custom.filter(x => x.id !== p.id); save(); drawPacks(); }, 'quiet'));
+    if (!p.d) b.append(btn('Remove', () => { D.custom = D.custom.filter(x => x.id !== p.id); save(); drawPacks(); }, 'quiet'));
     row.append(a, s, b); box.append(row);
   }
 }
@@ -283,10 +287,10 @@ function drawTrophies() {
   const tab = (t, k, names) => `<div><h3>${t}</h3>${Object.keys(names).map(x => { const [a, b] = D[k][x] || [0, 0]; return `<div class="bar"><span>${names[x]}</span><div><i style="width:${b ? 100 * a / b : 0}%"></i></div><span>${b ? `${a} of ${b}` : 'Not yet'}</span></div>`; }).join('')}</div>`;
   $('stats').innerHTML = tab('By position', 'pos', Object.fromEntries(E.POS.map(p => [p, cap(E.POS_NAME[p])]))) + tab('By skill', 'kind', E.KIND_NAME) + tab('By kind of play', 'group', { ...E.GROUPS, running: 'Steals and more' });
 }
-$('weak2').onclick = () => { D.weak = true; D.run = null; D.filter = cleanFilter({}); save(); drawFilters(); location.hash = 'practice'; next(); };
+$('weak2').onclick = () => { D.weak = true; D.run = null; D.filter = noFilter(); save(); drawFilters(); location.hash = 'practice'; next(); };
 let armed = 0; $('reset').onclick = e => {
   if (Date.now() - armed > 4000) { armed = Date.now(); e.target.textContent = 'Tap again to erase everything'; setTimeout(() => { $('reset').textContent = 'Erase my progress'; }, 4000); return; }
-  armed = 0; const set = D.set, custom = D.custom; try { localStorage.removeItem(KEY); } catch { /* nothing saved */ } D = load(); D.set = set; D.custom = custom; save(); e.target.textContent = 'Erase my progress'; drawFilters(); next(null, true); drawTrophies();
+  armed = 0; const set = D.set, custom = D.custom, level = D.filter.level; try { localStorage.removeItem(KEY); } catch { /* nothing saved */ } D = load(); D.set = set; D.custom = custom; D.filter = cleanFilter({ level }); save(); e.target.textContent = 'Erase my progress'; drawFilters(); next(null, true); drawTrophies();
 };
 
 /* ---------- sound settings ---------- */
@@ -317,7 +321,7 @@ applySet(); drawFilters();
 if (D.run?.end) D.run = null;
 $('start').hidden = !D.set.voice;
 next(null, true); // a new shuffled play every time, or the next one in an unfinished assignment
-if (!S) { D.filter = cleanFilter({}); drawFilters(); next(null, true); }
+if (!S) { D.filter = noFilter(); drawFilters(); next(null, true); }
 $('start').onclick = () => { Sound.unlock(); speakSetup(); };
 route();
 }
